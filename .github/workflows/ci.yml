@@ -1,0 +1,50 @@
+name: Rust pilot
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUSTUP_TOOLCHAIN: "1.100.1"
+    services:
+      postgres:
+        image: postgres:18.7
+        env:
+          POSTGRES_USER: pilot
+          POSTGRES_DB: pilot
+          POSTGRES_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+        ports: ["127.0.0.1:5432:5432"]
+        options: >-
+          --label shadow.ephemeral=true --health-cmd "pg_isready -h 127.0.0.1 -U pilot -d pilot"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_USER: pilot
+          MYSQL_DATABASE: pilot
+          MYSQL_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports: ["127.0.0.1:3306:3306"]
+        options: >-
+          --label shadow.ephemeral=true --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - name: PostgreSQL smoke
+        env:
+          DB_PROVIDER: postgresql
+          DATABASE_URL: postgresql://pilot:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:5432/pilot
+        run: python3 scripts/smoke.py target/debug/modular-rust
+      - name: MySQL smoke
+        env:
+          DB_PROVIDER: mysql
+          DATABASE_URL: mysql://pilot:${{ github.run_id }}-${{ github.run_attempt }}@127.0.0.1:3306/pilot
+        run: python3 scripts/smoke.py target/debug/modular-rust
